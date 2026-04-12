@@ -27,6 +27,18 @@ $MemoryMinGB     = 2
 $MemoryMaxGB     = 8
 $UseStaticMac    = $true
 $MacAddress      = $null
+$VMOptions = @(
+    @{ Index = 1; Name = "lnx101"; Mac = "00-15-5D-01-00-01" }
+    @{ Index = 2; Name = "lnx102"; Mac = "00-15-5D-01-00-02" }
+    @{ Index = 3; Name = "lnx103"; Mac = "00-15-5D-01-00-03" }
+    @{ Index = 4; Name = "lnx104"; Mac = "00-15-5D-01-00-04" }
+    @{ Index = 5; Name = "lnx105"; Mac = "00-15-5D-01-00-05" }
+    @{ Index = 6; Name = "lnx106"; Mac = "00-15-5D-01-00-06" }
+    @{ Index = 7; Name = "lnx107"; Mac = "00-15-5D-01-00-07" }
+    @{ Index = 8; Name = "lnx108"; Mac = "00-15-5D-01-00-08" }
+    @{ Index = 9; Name = "lnx109"; Mac = "00-15-5D-01-00-09" }
+    @{ Index = 10; Name = "lnx110"; Mac = "00-15-5D-01-00-0A" }
+)
 
 function Get-RequiredInput([string]$PromptText) {
     do {
@@ -35,30 +47,45 @@ function Get-RequiredInput([string]$PromptText) {
     return $value
 }
 
-function Get-AvailableVMName([string]$PromptText) {
+function Get-VMSelection {
     do {
-        $name = Get-RequiredInput $PromptText
-        $existing = Get-VM -Name $name -ErrorAction SilentlyContinue
-        if ($existing) {
-            Write-Host "VM name '$name' already exists." -ForegroundColor Yellow
-            $choice = Read-Host "Choose: (D)elete existing VM, (N)ew name"
-            switch ($choice.ToLower()) {
-                "d" {
-                    Write-Host "Deleting VM '$name'..." -ForegroundColor Cyan
-                    Remove-VM -Name $name -Force -Confirm:$false
-                    return $name
-                }
-                "n" {
-                    $existing = $true
-                }
-                default {
-                    Write-Host "Invalid choice. Enter D or N." -ForegroundColor Yellow
-                    $existing = $true
-                }
-            }
+        Write-Host "Select VM name:" -ForegroundColor Cyan
+        foreach ($opt in $VMOptions) {
+            Write-Host ("  {0}. {1} ({2})" -f $opt.Index, $opt.Name, $opt.Mac)
         }
-    } while ($existing)
-    return $name
+        $choice = Read-Host "Enter 1-10"
+        $selection = 0
+        if ([int]::TryParse($choice, [ref]$selection) -and $selection -ge 1 -and $selection -le 10) {
+            $selected = $VMOptions | Where-Object { $_.Index -eq $selection } | Select-Object -First 1
+            $existing = Get-VM -Name $selected.Name -ErrorAction SilentlyContinue
+            if ($existing) {
+                Write-Host "VM name '$($selected.Name)' already exists." -ForegroundColor Yellow
+                $existingChoice = Read-Host "Choose: (D)elete existing VM, (R)eturn to menu"
+                switch ($existingChoice.ToLower()) {
+                    "d" {
+                        Write-Host "Deleting VM '$($selected.Name)'..." -ForegroundColor Cyan
+                        Remove-VM -Name $selected.Name -Force -Confirm:$false
+                        return $selected
+                    }
+                    "r" {
+                        $selected = $null
+                    }
+                    default {
+                        Write-Host "Invalid choice. Enter D or R." -ForegroundColor Yellow
+                        $selected = $null
+                    }
+                }
+            } else {
+                return $selected
+            }
+        } else {
+            Write-Host "Invalid choice. Enter a number 1-10." -ForegroundColor Yellow
+        }
+    } while ($true)
+}
+
+function Get-VMOptionByName([string]$Name) {
+    return $VMOptions | Where-Object { $_.Name -ieq $Name } | Select-Object -First 1
 }
 
 function New-MacAddress {
@@ -399,7 +426,7 @@ function New-OrUpdate-VM {
 
     # Static MAC (optional)
     if ($UseStaticMac) {
-        if ($isNewVM -and [string]::IsNullOrWhiteSpace($StaticMac)) {
+        if ($isNewVM -and [string]::IsNullOrWhiteSpace($MacAddress)) {
             $MacAddress = New-MacAddress
         }
         if (-not [string]::IsNullOrWhiteSpace($MacAddress)) {
@@ -409,6 +436,8 @@ function New-OrUpdate-VM {
             }
             Set-VMNetworkAdapter -VMName $VMName -StaticMacAddress $MacAddress | Out-Null
             Write-Host "Set static MAC: $MacAddress" -ForegroundColor Green
+        } else {
+            Write-Warning "Static MAC enabled but no MAC address is set."
         }
     }
 
@@ -444,7 +473,16 @@ try {
     $null = Ensure-ExternalSwitch -SwitchName $defaultExternalSwitchName -NicName $ExternalNicName
 
     if ([string]::IsNullOrWhiteSpace($VMName)) {
-        $VMName = Get-AvailableVMName "Enter VM name"
+        $selection = Get-VMSelection
+        $VMName = $selection.Name
+        $MacAddress = $selection.Mac
+        Write-Host "Selected VM: $VMName ($MacAddress)" -ForegroundColor Green
+    } else {
+        $mapped = Get-VMOptionByName $VMName
+        if ($mapped -and [string]::IsNullOrWhiteSpace($MacAddress)) {
+            $MacAddress = $mapped.Mac
+            Write-Host "Mapped VM: $VMName ($MacAddress)" -ForegroundColor Green
+        }
     }
 
     if ([string]::IsNullOrWhiteSpace($VHDPath)) {
